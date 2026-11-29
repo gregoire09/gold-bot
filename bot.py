@@ -136,6 +136,7 @@ TEXT = {
 }
 
 DRY = False
+LAST_REPORT: list[str] = []
 
 
 # ======================================================================
@@ -879,7 +880,10 @@ def run_backtest(days: int) -> None:
         raise RuntimeError("TWELVEDATA_API_KEY manquante")
     frames = fetch_all(key, {"15min": 5000, "1h": 1500, "4h": 800, "1day": 400})
     c15 = frames["15min"]
-    run_backtest_on(frames, c15.index[-1] - pd.Timedelta(days=days))
+    start = max(c15.index[-1] - pd.Timedelta(days=days), c15.index[0] + pd.Timedelta(days=10))
+    run_backtest_on(frames, start)
+    period = f"\nPériode : {start:%d/%m} → {c15.index[-1]:%d/%m/%Y}"
+    send(LAST_REPORT[-1] + period)
 
 
 def run_backtest_on(frames: dict, start: pd.Timestamp, verbose: bool = True) -> list[dict]:
@@ -920,26 +924,29 @@ def run_backtest_on(frames: dict, start: pd.Timestamp, verbose: bool = True) -> 
             break
         if verbose and k % 500 == 0:
             log(f"backtest {k}/{len(times)} · {len(trades)} trades")
-    report(trades, verbose)
+    trades_txt = report(trades, verbose)
+    LAST_REPORT.append(trades_txt)
     return trades
 
 
-def report(trades: list[dict], verbose: bool = True) -> None:
+def report(trades: list[dict], verbose: bool = True) -> str:
     if not trades:
-        print("Backtest : aucun signal (les règles sont très sélectives).")
-        return
+        txt = "📊 <b>Backtest XAU/USD</b>\nAucun signal sur la période (règles très sélectives)."
+        print(txt)
+        return txt
     rs = np.array([t["r"] for t in trades], dtype=float)
     n = len(trades)
     reach = lambda lvl: sum(1 for t in trades if t.get("best", 0) >= lvl)  # noqa: E731
     eq = np.cumsum(rs)
     dd = float((np.maximum.accumulate(eq) - eq).max())
-    print(f"\n=== BACKTEST ({n} signaux, 3 positions par signal) ===")
-    print(f"TP1 touché : {reach(1)}/{n} · TP2 : {reach(2)}/{n} · TP3 : {reach(3)}/{n} · "
-          f"SL plein : {sum(1 for t in trades if t['r'] == -1.0)}/{n}")
-    print(f"Signaux gagnants : {(rs > 0).mean():.0%} · R moyen : {rs.mean():+.2f} · "
-          f"R total : {rs.sum():+.1f} · drawdown max : {dd:.1f}R")
-    print("Hypothèses : risque total 1R réparti sur 3 positions, SL à l'entrée après TP1, pire cas si stop")
-    print("et TP dans la même bougie, sans spread/commission ni filtre d'annonces. Passé ≠ futur.")
+    txt = (f"📊 <b>Backtest XAU/USD</b> ({n} signaux, 3 positions chacun)\n"
+           f"TP1 touché : {reach(1)}/{n} · TP2 : {reach(2)}/{n} · TP3 : {reach(3)}/{n}\n"
+           f"SL plein : {sum(1 for t in trades if t['r'] == -1.0)}/{n}\n"
+           f"Signaux gagnants : {(rs > 0).mean():.0%}\n"
+           f"R moyen : {rs.mean():+.2f} · R total : {rs.sum():+.1f} · drawdown max : {dd:.1f}R\n"
+           f"<i>Sans spread ni filtre d'annonces. Passé ≠ futur.</i>")
+    print(txt)
+    return txt
 
 
 # ======================================================================
