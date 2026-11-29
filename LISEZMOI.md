@@ -1,6 +1,6 @@
 # Bot de signaux XAU/USD
 
-Envoie une alerte Telegram **seulement** si ≥ 10 des 13 confluences sont alignées
+Envoie une alerte Telegram **seulement** si ≥ 8 des 13 confluences sont alignées
 (+ structure, multi-UT, pas d'annonce, R/R, bougie de déclenchement).
 Chaque alerte = **3 positions** de même taille (lot total ÷ 3), même SL : pos. 1 → TP1, pos. 2 → TP2,
 pos. 3 → TP3 (1R / 2R / 3R, TP1 ≥ 50 pips). À TP1 : « SL des positions 2 et 3 → point d'entrée ».
@@ -28,7 +28,7 @@ Ensuite il tourne seul toutes les 15 min en semaine, téléphone éteint ou pas.
 
 | Quoi | Où |
 |---|---|
-| Nombre mini de confluences (13 = tout aligné) | `MIN_CONFLUENCES` (10 par défaut) |
+| Nombre mini de confluences (13 = tout aligné) | `MIN_CONFLUENCES` (8 par défaut) |
 | TP1 minimum | `MIN_TP1_PIPS` (50 pips = 5 $, 1 pip = 0,10 $) |
 | Distance des TP (en R) | `TP1_R`, `TP2_R`, `TP3_R` (1 / 2 / 3) |
 | Langue des alertes | variable `BOT_LANG` = `fr` ou `en` |

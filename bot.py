@@ -4,7 +4,7 @@
 XAU/USD SIGNAL BOT
 ==================
 Envoie une alerte Telegram UNIQUEMENT si :
-  - au moins MIN_CONFLUENCES (10) des 13 confluences sont alignées dans le même sens, ET
+  - au moins MIN_CONFLUENCES (8) des 13 confluences sont alignées dans le même sens, ET
   - les garde-fous sont OK : structure, multi-UT, pas d'annonce, R/R, bougie de déclenchement.
 Sinon : silence total.
 
@@ -41,7 +41,7 @@ import requests
 # ======================================================================
 SYMBOL = "XAU/USD"
 PIP = 0.10                         # 1 pip = 0,10 $ sur l'or  (50 pips = 5 $)
-MIN_CONFLUENCES = int(os.environ.get("MIN_CONFLUENCES", "10"))   # 13 = tout doit être aligné
+MIN_CONFLUENCES = int(os.environ.get("MIN_CONFLUENCES", "8"))   # 13 = tout doit être aligné
 LANG = os.environ.get("BOT_LANG", "fr")                          # "fr" ou "en"
 STATE_PATH = Path(os.environ.get("STATE_PATH", "state.json"))    # signaux suivis (commité par le workflow)
 CACHE_PATH = Path(os.environ.get("CACHE_PATH", "cache.json"))    # calendrier + dernière bougie vue (actions/cache)
