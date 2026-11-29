@@ -874,16 +874,38 @@ def run_live(now: Optional[pd.Timestamp] = None) -> None:
 # ======================================================================
 # 12. BACKTEST  (mêmes règles que le live, sans calendrier d'annonces)
 # ======================================================================
-def run_backtest(days: int) -> None:
+def run_backtest(days: int, mins: Optional[list[int]] = None) -> None:
+    global MIN_CONFLUENCES
     key = os.environ.get("TWELVEDATA_API_KEY")
     if not key:
         raise RuntimeError("TWELVEDATA_API_KEY manquante")
     frames = fetch_all(key, {"15min": 5000, "1h": 1500, "4h": 800, "1day": 400})
     c15 = frames["15min"]
     start = max(c15.index[-1] - pd.Timedelta(days=days), c15.index[0] + pd.Timedelta(days=10))
-    run_backtest_on(frames, start)
-    period = f"\nPériode : {start:%d/%m} → {c15.index[-1]:%d/%m/%Y}"
-    send(LAST_REPORT[-1] + period)
+    period = f"Période : {start:%d/%m} → {c15.index[-1]:%d/%m/%Y}"
+    if not mins:
+        run_backtest_on(frames, start)
+        send(LAST_REPORT[-1] + "\n" + period)
+        return
+    lines = [f"📊 <b>Comparaison backtest XAU/USD</b>\n{period}\n"]
+    for m in mins:
+        MIN_CONFLUENCES = m
+        tr = run_backtest_on(frames, start, verbose=False)
+        lines.append(summary_line(m, tr))
+    lines.append("\n<i>R = risque d'un trade. Sans spread ni filtre d'annonces. Passé ≠ futur.</i>")
+    send("\n".join(lines))
+
+
+def summary_line(m: int, trades: list[dict]) -> str:
+    if not trades:
+        return f"<b>{m}/13</b> : aucun signal"
+    rs = np.array([t["r"] for t in trades], dtype=float)
+    eq = np.cumsum(rs)
+    dd = float((np.maximum.accumulate(eq) - eq).max())
+    sl = sum(1 for t in trades if t["r"] == -1.0)
+    tp3 = sum(1 for t in trades if t.get("best", 0) >= 3)
+    return (f"<b>{m}/13</b> : {len(trades)} trades · gagnants {(rs > 0).mean():.0%} · "
+            f"TP3 {tp3} · SL {sl} · total {rs.sum():+.1f}R · pire série {dd:.1f}R")
 
 
 def run_backtest_on(frames: dict, start: pd.Timestamp, verbose: bool = True) -> list[dict]:
@@ -960,6 +982,7 @@ def main() -> int:
     ap.add_argument("--backtest", action="store_true")
     ap.add_argument("--days", type=int, default=40)
     ap.add_argument("--min", type=int, help="surcharge MIN_CONFLUENCES")
+    ap.add_argument("--compare", help="backtest comparatif, ex. 10,9,8")
     args = ap.parse_args()
     DRY = args.dry_run
     if args.min:
@@ -968,7 +991,7 @@ def main() -> int:
         send(tt("test"))
         return 0
     if args.backtest:
-        run_backtest(args.days)
+        run_backtest(args.days, [int(x) for x in args.compare.split(",")] if args.compare else None)
         return 0
     run_live()
     return 0
