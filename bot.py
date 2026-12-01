@@ -731,7 +731,7 @@ def send(text: str) -> None:
 # 10. ÉTAT  (state.json, versionné par le workflow)
 # ======================================================================
 CORE_KEYS = (("active", []), ("history", []), ("last_signal", {}), ("health", {}))
-CACHE_KEYS = (("last_eval", {}), ("calendar", {}))
+CACHE_KEYS = (("last_eval", {}), ("calendar", {}), ("daily", {}))
 
 
 def _read(path: Path) -> dict:
@@ -839,6 +839,7 @@ def run_live(now: Optional[pd.Timestamp] = None) -> None:
             sig_r, details = evaluate(setup, frames, T, events)
             if details:
                 d = max(details, key=lambda x: x["count"])
+                note_daily(st, now, setup.name, d)
                 miss = [label(k) for k in CONFLUENCE_KEYS if not d["results"][k][0]]
                 log(f"{setup.name} {T:%d/%m %H:%M} meilleur sens={d['direction']} {d['count']}/13 "
                     f"gardes={'OK' if d['gates'] else 'KO'} déclencheur={'OK' if d['trigger'] else 'KO'} "
@@ -867,8 +868,37 @@ def run_live(now: Optional[pd.Timestamp] = None) -> None:
         if closes:
             st["last_eval"][setup.name] = closes[-1].isoformat()
 
+    daily_recap(st, now)
     if not DRY:
         save_state(st)
+
+
+def note_daily(st: dict, now: pd.Timestamp, setup: str, d: dict) -> None:
+    """Statistiques du jour (pour le récap du soir)."""
+    day = now.strftime("%Y-%m-%d")
+    dl = st["daily"]
+    if dl.get("day") != day:
+        dl.clear()
+        dl.update(day=day, evals=0, best=0, best_txt="", signals=0)
+    dl["evals"] += 1
+    if d["count"] > dl["best"]:
+        miss = [label(k) for k in CONFLUENCE_KEYS if not d["results"][k][0]]
+        side = tt("buy") if d["direction"] == "long" else tt("sell")
+        dl.update(best=d["count"], best_txt=f"{side} {setup} · manquait : {', '.join(miss[:5])}")
+
+
+def daily_recap(st: dict, now: pd.Timestamp) -> None:
+    """Un message par soir (après 21h UTC) pour prouver que le bot tourne."""
+    dl = st["daily"]
+    day = now.strftime("%Y-%m-%d")
+    if now.hour < 21 or dl.get("day") != day or dl.get("sent"):
+        return
+    sigs = sum(1 for s in st["active"] + st["history"] if s.get("t_open", "").startswith(day))
+    send(f"🌙 <b>Récap du jour XAU/USD</b>\n"
+         f"Analyses : {dl['evals']} · signaux envoyés : {sigs}\n"
+         f"Meilleur score : {dl['best']}/13 (seuil : {MIN_CONFLUENCES})\n"
+         f"{dl['best_txt']}")
+    dl["sent"] = True
 
 
 # ======================================================================

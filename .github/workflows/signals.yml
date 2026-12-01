@@ -1,9 +1,10 @@
 name: gold-signals
 
+# GitHub ne lance les tâches planifiées qu'environ 1 fois par heure (au lieu de 15 min).
+# Donc chaque run reste actif ~70 min et analyse lui-même chaque bougie M15 (+3 min).
 on:
   schedule:
-    # Toutes les 15 min (+3 min après la clôture de la bougie), lun-ven, 06h-21h UTC.
-    - cron: "3,18,33,48 6-21 * * 1-5"
+    - cron: "3 6-21 * * 1-5"
   workflow_dispatch:
     inputs:
       mode:
@@ -22,7 +23,7 @@ concurrency:
 jobs:
   run:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
 
@@ -33,7 +34,6 @@ jobs:
 
       - run: pip install -r requirements.txt
 
-      # cache.json (calendrier + dernière bougie vue) : survit entre les runs sans polluer l'historique git
       - uses: actions/cache@v4
         with:
           path: cache.json
@@ -47,21 +47,24 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           MODE: ${{ github.event.inputs.mode }}
         run: |
-          case "$MODE" in
-            test-telegram) python bot.py --test-telegram ;;
-            backtest)      python bot.py --backtest --days 40 ;;
-            *)             python bot.py ;;
-          esac
-
-      # state.json = signaux en cours + historique. Commit uniquement s'il a changé.
-      - name: Sauvegarder l'état
-        if: ${{ github.event.inputs.mode != 'backtest' && github.event.inputs.mode != 'test-telegram' }}
-        run: |
           git config user.name "gold-bot"
           git config user.email "gold-bot@users.noreply.github.com"
-          git add state.json || true
-          if ! git diff --cached --quiet; then
-            git commit -m "état du bot"
-            git pull --rebase
-            git push
-          fi
+          case "$MODE" in
+            test-telegram) python bot.py --test-telegram; exit 0 ;;
+            backtest)      python bot.py --backtest --days 40; exit 0 ;;
+          esac
+          end=$(( $(date +%s) + 70*60 ))
+          while :; do
+            python bot.py || echo "cycle en erreur, on continue"
+            git add state.json 2>/dev/null || true
+            if ! git diff --cached --quiet; then
+              git commit -q -m "état du bot"
+              git pull -q --rebase && git push -q || echo "push raté, réessai au prochain cycle"
+            fi
+            # attendre la prochaine bougie M15 + 3 min
+            now=$(date +%s)
+            next=$(( (now / 900 + 1) * 900 + 180 ))
+            [ $(( next - now )) -gt 900 ] && next=$(( next - 900 ))
+            [ "$next" -gt "$end" ] && break
+            sleep $(( next - now ))
+          done
