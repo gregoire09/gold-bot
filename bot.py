@@ -78,10 +78,22 @@ class Setup(NamedTuple):
     htf: str
 
 
-# H1 d'abord : si les deux déclenchent, l'UT la plus haute gagne.
-SETUPS = [Setup("H1", "1h", "4h", "1day"), Setup("M15", "15min", "1h", "4h")]
-TF_MIN = {"15min": 15, "1h": 60, "4h": 240, "1day": 1440}
-OUTPUTSIZE = {"15min": 500, "1h": 400, "4h": 300, "1day": 260}
+# UT la plus haute d'abord : si plusieurs déclenchent, la plus haute gagne.
+SETUPS = [Setup("H4", "4h", "1day", "1week"), Setup("H1", "1h", "4h", "1day"),
+          Setup("M15", "15min", "1h", "4h")]
+TF_MIN = {"15min": 15, "1h": 60, "4h": 240, "1day": 1440, "1week": 10080}
+OUTPUTSIZE = {"15min": 500, "1h": 400, "4h": 300, "1day": 260, "1week": 200}
+EVAL_EVERY_MAX = 60                # une UT > 1h est réévaluée chaque heure (bougie close la plus récente)
+
+
+def eval_step(setup: "Setup") -> int:
+    return min(TF_MIN[setup.ltf], EVAL_EVERY_MAX)
+
+
+def max_age_h(setup_name: str) -> float:
+    """Durée de vie max d'un signal : 36 h, ou 30 bougies de son UT si c'est plus long (H4 : 120 h)."""
+    s = next(x for x in SETUPS if x.name == setup_name)
+    return max(SIGNAL_MAX_AGE_H, 30 * TF_MIN[s.ltf] / 60)
 MIN_BARS = {"ltf": 150, "mtf": 90, "htf": 60}
 
 CONFLUENCE_KEYS = ["structure", "liquidity", "order_block", "fibonacci", "session", "news", "fvg",
@@ -679,7 +691,7 @@ def track(sig: dict, c15: pd.DataFrame, now: pd.Timestamp) -> list[str]:
             events.append(ev)
         if sig["status"] == "closed":
             break
-    if sig["status"] != "closed" and now - pd.Timestamp(sig["t_open"]) > pd.Timedelta(hours=SIGNAL_MAX_AGE_H):
+    if sig["status"] != "closed" and now - pd.Timestamp(sig["t_open"]) > pd.Timedelta(hours=max_age_h(sig["setup"])):
         sig.update(status="closed", r=banked(sig))
         events.append("EXP")
     return events
@@ -713,7 +725,7 @@ def fmt_event(sig: dict, ev: str) -> str:
     r = sig["r"] if sig.get("r") is not None else 0.0
     return tt(ev).format(side=side_txt(sig), tf=sig["setup"], entry=f"{sig['entry']:.2f}",
                          tp2=f"{sig['tp2']:.2f}", tp3=f"{sig['tp3']:.2f}", r=f"{r:+.1f}".lstrip("+"),
-                         h=SIGNAL_MAX_AGE_H)
+                         h=f"{max_age_h(sig['setup']):.0f}")
 
 
 def send(text: str) -> None:
@@ -793,7 +805,7 @@ def warn_once(st: dict, msg: str, now: pd.Timestamp) -> None:
 # 11. CYCLE LIVE
 # ======================================================================
 def closes_to_eval(setup: Setup, last_eval: Optional[str], now: pd.Timestamp) -> list[pd.Timestamp]:
-    m = TF_MIN[setup.ltf]
+    m = eval_step(setup)
     T = now.floor(f"{m}min")
     out = []
     while len(out) < 3 and (last_eval is None or T > pd.Timestamp(last_eval)):
@@ -909,7 +921,7 @@ def run_backtest(days: int, mins: Optional[list[int]] = None) -> None:
     key = os.environ.get("TWELVEDATA_API_KEY")
     if not key:
         raise RuntimeError("TWELVEDATA_API_KEY manquante")
-    frames = fetch_all(key, {"15min": 5000, "1h": 1500, "4h": 800, "1day": 400})
+    frames = fetch_all(key, {"15min": 5000, "1h": 1500, "4h": 800, "1day": 400, "1week": 300})
     c15 = frames["15min"]
     start = max(c15.index[-1] - pd.Timedelta(days=days), c15.index[0] + pd.Timedelta(days=10))
     period = f"Période : {start:%d/%m} → {c15.index[-1]:%d/%m/%Y}"
@@ -952,7 +964,7 @@ def run_backtest_on(frames: dict, start: pd.Timestamp, verbose: bool = True) -> 
             ev = advance(cur, row["open"], row["high"], row["low"], row["close"])
             if ev in ("TP1", "TP2", "TP3"):
                 cur["best"] = int(ev[-1])
-            if cur["status"] != "closed" and T - pd.Timestamp(cur["t_open"]) > pd.Timedelta(hours=SIGNAL_MAX_AGE_H):
+            if cur["status"] != "closed" and T - pd.Timestamp(cur["t_open"]) > pd.Timedelta(hours=max_age_h(cur["setup"])):
                 cur.update(status="closed", r=banked(cur))
             if cur["status"] == "closed":
                 trades.append(cur)
@@ -962,7 +974,7 @@ def run_backtest_on(frames: dict, start: pd.Timestamp, verbose: bool = True) -> 
             continue
         for setup in SETUPS:
             m = TF_MIN[setup.ltf]
-            if (int(T.timestamp()) // 60) % m != 0:    # UT d'entrée pas encore close
+            if (int(T.timestamp()) // 60) % eval_step(setup) != 0:    # UT d'entrée pas encore close
                 continue
             sig_r, _ = evaluate(setup, frames, T, [])
             if not sig_r:
