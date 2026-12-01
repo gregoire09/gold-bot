@@ -1,11 +1,11 @@
 name: backtest
 
-# Se lance tout seul quand ce fichier ou bot.py change, ou à la main.
+# Se lance quand ce fichier change, ou à la main.
 # Le résultat arrive sur Telegram.
 on:
   push:
     branches: [main]
-    paths: [bot.py, .github/workflows/backtest.yml]
+    paths: [.github/workflows/backtest.yml]
   workflow_dispatch:
 
 jobs:

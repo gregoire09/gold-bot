@@ -938,6 +938,52 @@ def run_backtest(days: int, mins: Optional[list[int]] = None) -> None:
     send("\n".join(lines))
 
 
+def run_backtest_h4(mins: list[int]) -> None:
+    """Backtest du setup H4 seul sur ~3 ans (bougies H4 ; suivi bougie par bougie H4, pire cas)."""
+    global MIN_CONFLUENCES
+    key = os.environ.get("TWELVEDATA_API_KEY")
+    if not key:
+        raise RuntimeError("TWELVEDATA_API_KEY manquante")
+    frames = {tf: fetch_series(tf, key, n) for tf, n in (("4h", 5000), ("1day", 1300), ("1week", 300))}
+    trades_by = {m: [] for m in mins}
+    h4 = next(x for x in SETUPS if x.name == "H4")
+    df = frames["4h"]
+    step = pd.Timedelta(hours=4)
+    start_i = OUTPUTSIZE["4h"] + 10
+    for m in mins:
+        MIN_CONFLUENCES = m
+        cur, last = None, None
+        for i in range(start_i, len(df)):
+            ts = df.index[i]
+            T = ts + step
+            if cur:
+                row = df.iloc[i]
+                ev = advance(cur, row["open"], row["high"], row["low"], row["close"])
+                if ev in ("TP1", "TP2", "TP3"):
+                    cur["best"] = int(ev[-1])
+                if cur["status"] != "closed" and T - pd.Timestamp(cur["t_open"]) > pd.Timedelta(hours=max_age_h("H4")):
+                    cur.update(status="closed", r=banked(cur))
+                if cur["status"] == "closed":
+                    trades_by[m].append(cur)
+                    cur = None
+                continue
+            if T.weekday() >= 5 or not (6 <= T.hour <= 22):
+                continue
+            if last is not None and T - last < pd.Timedelta(minutes=COOLDOWN_BARS * 240):
+                continue
+            sig_r, _ = evaluate(h4, frames, T, [])
+            if sig_r:
+                cur, last = make_signal(h4, T, sig_r), T
+        log(f"H4 {m}/13 : {len(trades_by[m])} trades")
+    first = df.index[start_i]
+    years = (df.index[-1] - first).days / 365.25
+    lines = [f"📊 <b>Backtest H4 XAU/USD</b>\nPériode : {first:%d/%m/%Y} → {df.index[-1]:%d/%m/%Y} (~{years:.1f} ans)\n"]
+    lines += [summary_line(m, trades_by[m]) for m in mins]
+    lines.append("\n<i>Suivi sur bougies H4 (pire cas si SL et TP dans la même bougie). "
+                 "Sans spread ni filtre d'annonces. Passé ≠ futur.</i>")
+    send("\n".join(lines))
+
+
 def summary_line(m: int, trades: list[dict]) -> str:
     if not trades:
         return f"<b>{m}/13</b> : aucun signal"
@@ -1025,12 +1071,16 @@ def main() -> int:
     ap.add_argument("--days", type=int, default=40)
     ap.add_argument("--min", type=int, help="surcharge MIN_CONFLUENCES")
     ap.add_argument("--compare", help="backtest comparatif, ex. 10,9,8")
+    ap.add_argument("--backtest-h4", action="store_true", help="backtest H4 seul sur ~3 ans")
     args = ap.parse_args()
     DRY = args.dry_run
     if args.min:
         MIN_CONFLUENCES = args.min
     if args.test_telegram:
         send(tt("test"))
+        return 0
+    if args.backtest_h4:
+        run_backtest_h4([int(x) for x in (args.compare or "10,9,8").split(",")])
         return 0
     if args.backtest:
         run_backtest(args.days, [int(x) for x in args.compare.split(",")] if args.compare else None)

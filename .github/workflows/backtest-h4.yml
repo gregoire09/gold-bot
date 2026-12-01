@@ -1,0 +1,26 @@
+name: backtest-h4
+
+# Backtest du setup H4 sur ~3 ans. Se lance quand ce fichier change, ou à la main.
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/backtest-h4.yml]
+  workflow_dispatch:
+
+jobs:
+  backtest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Backtest H4
+        env:
+          TWELVEDATA_API_KEY: ${{ secrets.TWELVEDATA_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: python bot.py --backtest-h4 --compare 10,9,8
