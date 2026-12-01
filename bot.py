@@ -80,9 +80,10 @@ class Setup(NamedTuple):
 
 # UT la plus haute d'abord : si plusieurs déclenchent, la plus haute gagne.
 SETUPS = [Setup("H1", "1h", "4h", "1day"), Setup("M15", "15min", "1h", "4h")]
-H4_SETUP = Setup("H4", "4h", "1day", "1week")   # retiré du live (backtest décevant), gardé pour --backtest-h4
-TF_MIN = {"15min": 15, "1h": 60, "4h": 240, "1day": 1440, "1week": 10080}
-OUTPUTSIZE = {"15min": 500, "1h": 400, "4h": 300, "1day": 260, "1week": 200}
+H4_SETUP = Setup("H4", "4h", "1day", "1week")
+M30_SETUP = Setup("M30", "30min", "2h", "1day")  # candidat, en test (--backtest-m30)   # retiré du live (backtest décevant), gardé pour --backtest-h4
+TF_MIN = {"15min": 15, "30min": 30, "1h": 60, "2h": 120, "4h": 240, "1day": 1440, "1week": 10080}
+OUTPUTSIZE = {"15min": 500, "30min": 500, "1h": 400, "2h": 300, "4h": 300, "1day": 260, "1week": 200}
 EVAL_EVERY_MAX = 60                # une UT > 1h est réévaluée chaque heure (bougie close la plus récente)
 
 
@@ -92,7 +93,7 @@ def eval_step(setup: "Setup") -> int:
 
 def max_age_h(setup_name: str) -> float:
     """Durée de vie max d'un signal : 36 h, ou 30 bougies de son UT si c'est plus long (H4 : 120 h)."""
-    s = next(x for x in SETUPS + [H4_SETUP] if x.name == setup_name)
+    s = next(x for x in SETUPS + [H4_SETUP, M30_SETUP] if x.name == setup_name)
     return max(SIGNAL_MAX_AGE_H, 30 * TF_MIN[s.ltf] / 60)
 MIN_BARS = {"ltf": 150, "mtf": 90, "htf": 60}
 
@@ -984,6 +985,54 @@ def run_backtest_h4(mins: list[int]) -> None:
     send("\n".join(lines))
 
 
+def run_backtest_m30(mins: list[int]) -> None:
+    """Backtest du setup M30 seul (~5 mois) : analyse à chaque clôture M30 en session, suivi bougie M30 (pire cas)."""
+    global MIN_CONFLUENCES
+    key = os.environ.get("TWELVEDATA_API_KEY")
+    if not key:
+        raise RuntimeError("TWELVEDATA_API_KEY manquante")
+    st_ = M30_SETUP
+    frames = {}
+    for tf, n in (("30min", 5000), ("2h", 2500), ("1day", 500)):
+        frames[tf] = fetch_series(tf, key, n)
+        time.sleep(1.5)
+    df = frames["30min"]
+    step = pd.Timedelta(minutes=30)
+    start_i = OUTPUTSIZE["30min"] + 10
+    trades_by = {m: [] for m in mins}
+    for m in mins:
+        MIN_CONFLUENCES = m
+        cur, last = None, None
+        for i in range(start_i, len(df)):
+            T = df.index[i] + step
+            if cur:
+                row = df.iloc[i]
+                ev = advance(cur, row["open"], row["high"], row["low"], row["close"])
+                if ev in ("TP1", "TP2", "TP3"):
+                    cur["best"] = int(ev[-1])
+                if cur["status"] != "closed" and T - pd.Timestamp(cur["t_open"]) > pd.Timedelta(hours=max_age_h("M30")):
+                    cur.update(status="closed", r=banked(cur))
+                if cur["status"] == "closed":
+                    trades_by[m].append(cur)
+                    cur = None
+                continue
+            if not in_session(T)[0]:
+                continue
+            if last is not None and T - last < pd.Timedelta(minutes=COOLDOWN_BARS * 30):
+                continue
+            sig_r, _ = evaluate(st_, frames, T, [])
+            if sig_r:
+                cur, last = make_signal(st_, T, sig_r), T
+        log(f"M30 {m}/13 : {len(trades_by[m])} trades")
+    first = df.index[start_i]
+    months = (df.index[-1] - first).days / 30.4
+    lines = [f"📊 <b>Backtest M30 XAU/USD</b>\nPériode : {first:%d/%m/%Y} → {df.index[-1]:%d/%m/%Y} (~{months:.0f} mois)\n"]
+    lines += [summary_line(m, trades_by[m]) for m in mins]
+    lines.append("\n<i>Confirmations H2 + journalier. Suivi sur bougies M30 (pire cas). "
+                 "Sans spread ni filtre d'annonces. Passé ≠ futur.</i>")
+    send("\n".join(lines))
+
+
 def summary_line(m: int, trades: list[dict]) -> str:
     if not trades:
         return f"<b>{m}/13</b> : aucun signal"
@@ -1072,12 +1121,16 @@ def main() -> int:
     ap.add_argument("--min", type=int, help="surcharge MIN_CONFLUENCES")
     ap.add_argument("--compare", help="backtest comparatif, ex. 10,9,8")
     ap.add_argument("--backtest-h4", action="store_true", help="backtest H4 seul sur ~3 ans")
+    ap.add_argument("--backtest-m30", action="store_true", help="backtest M30 seul sur ~5 mois")
     args = ap.parse_args()
     DRY = args.dry_run
     if args.min:
         MIN_CONFLUENCES = args.min
     if args.test_telegram:
         send(tt("test"))
+        return 0
+    if args.backtest_m30:
+        run_backtest_m30([int(x) for x in (args.compare or "10,9,8").split(",")])
         return 0
     if args.backtest_h4:
         run_backtest_h4([int(x) for x in (args.compare or "10,9,8").split(",")])
