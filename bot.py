@@ -79,8 +79,8 @@ class Setup(NamedTuple):
 
 
 # UT la plus haute d'abord : si plusieurs déclenchent, la plus haute gagne.
-SETUPS = [Setup("H4", "4h", "1day", "1week"), Setup("H1", "1h", "4h", "1day"),
-          Setup("M15", "15min", "1h", "4h")]
+SETUPS = [Setup("H1", "1h", "4h", "1day"), Setup("M15", "15min", "1h", "4h")]
+H4_SETUP = Setup("H4", "4h", "1day", "1week")   # retiré du live (backtest décevant), gardé pour --backtest-h4
 TF_MIN = {"15min": 15, "1h": 60, "4h": 240, "1day": 1440, "1week": 10080}
 OUTPUTSIZE = {"15min": 500, "1h": 400, "4h": 300, "1day": 260, "1week": 200}
 EVAL_EVERY_MAX = 60                # une UT > 1h est réévaluée chaque heure (bougie close la plus récente)
@@ -92,7 +92,7 @@ def eval_step(setup: "Setup") -> int:
 
 def max_age_h(setup_name: str) -> float:
     """Durée de vie max d'un signal : 36 h, ou 30 bougies de son UT si c'est plus long (H4 : 120 h)."""
-    s = next(x for x in SETUPS if x.name == setup_name)
+    s = next(x for x in SETUPS + [H4_SETUP] if x.name == setup_name)
     return max(SIGNAL_MAX_AGE_H, 30 * TF_MIN[s.ltf] / 60)
 MIN_BARS = {"ltf": 150, "mtf": 90, "htf": 60}
 
@@ -946,7 +946,7 @@ def run_backtest_h4(mins: list[int]) -> None:
         raise RuntimeError("TWELVEDATA_API_KEY manquante")
     frames = {tf: fetch_series(tf, key, n) for tf, n in (("4h", 5000), ("1day", 1300), ("1week", 300))}
     trades_by = {m: [] for m in mins}
-    h4 = next(x for x in SETUPS if x.name == "H4")
+    h4 = H4_SETUP
     df = frames["4h"]
     step = pd.Timedelta(hours=4)
     start_i = OUTPUTSIZE["4h"] + 10
