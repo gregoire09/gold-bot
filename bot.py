@@ -865,8 +865,8 @@ def run_live(now: Optional[pd.Timestamp] = None) -> None:
             if cool and T - pd.Timestamp(cool) < pd.Timedelta(minutes=COOLDOWN_BARS * TF_MIN[setup.ltf]):
                 log("signal ignoré (cooldown)")
                 continue
-            if st["active"]:
-                log("signal ignoré (un trade est déjà suivi)")
+            if any(a["status"] == "open" for a in st["active"]):
+                log("signal ignoré (un trade encore à risque est suivi ; on attend son TP1)")
                 continue
             px = float(c15["close"].iloc[-1])
             way = 1 if sig["dir"] == "long" else -1
@@ -1049,21 +1049,24 @@ def run_backtest_on(frames: dict, start: pd.Timestamp, verbose: bool = True) -> 
     c15 = frames["15min"]
     step = pd.Timedelta(minutes=15)
     trades: list[dict] = []
-    cur: Optional[dict] = None
+    active: list[dict] = []
     last_sig: dict[str, pd.Timestamp] = {}
     times = [t for t in c15.index if t >= start]
     for k, ts in enumerate(times):
         T = ts + step                                  # clôture de cette bougie M15
-        if cur:
+        if active:
             row = c15.loc[ts]
-            ev = advance(cur, row["open"], row["high"], row["low"], row["close"])
-            if ev in ("TP1", "TP2", "TP3"):
-                cur["best"] = int(ev[-1])
-            if cur["status"] != "closed" and T - pd.Timestamp(cur["t_open"]) > pd.Timedelta(hours=max_age_h(cur["setup"])):
-                cur.update(status="closed", r=banked(cur))
-            if cur["status"] == "closed":
-                trades.append(cur)
-                cur = None
+            for cur in active:
+                if pd.Timestamp(cur["t_open"]) > ts:    # signal émis après cette bougie
+                    continue
+                ev = advance(cur, row["open"], row["high"], row["low"], row["close"])
+                if ev in ("TP1", "TP2", "TP3"):
+                    cur["best"] = int(ev[-1])
+                if cur["status"] != "closed" and T - pd.Timestamp(cur["t_open"]) > pd.Timedelta(hours=max_age_h(cur["setup"])):
+                    cur.update(status="closed", r=banked(cur))
+            trades += [c for c in active if c["status"] == "closed"]
+            active = [c for c in active if c["status"] != "closed"]
+        if any(c["status"] == "open" for c in active):  # un trade encore à risque : on attend son TP1
             continue
         if not in_session(T)[0]:
             continue
@@ -1079,10 +1082,12 @@ def run_backtest_on(frames: dict, start: pd.Timestamp, verbose: bool = True) -> 
             if kc in last_sig and T - last_sig[kc] < pd.Timedelta(minutes=COOLDOWN_BARS * m):
                 continue
             last_sig[kc] = T
-            cur = sig
+            active.append(sig)
             break
         if verbose and k % 500 == 0:
             log(f"backtest {k}/{len(times)} · {len(trades)} trades")
+    trades += active                                # trades non résolus en fin de période : non comptés
+    trades = [t for t in trades if t["r"] is not None]
     trades_txt = report(trades, verbose)
     LAST_REPORT.append(trades_txt)
     return trades

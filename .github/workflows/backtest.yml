@@ -1,7 +1,7 @@
 name: backtest
 
 # Se lance quand ce fichier change, ou à la main.
-# Le résultat arrive sur Telegram.
+# Le résultat arrive sur Telegram. (Nouveau signal possible dès TP1 du précédent.)
 on:
   push:
     branches: [main]
