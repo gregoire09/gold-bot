@@ -1,5 +1,43 @@
 {
- "active": [],
+ "active": [
+  {
+   "count": 8,
+   "dir": "short",
+   "entry": 3628.4984,
+   "from": "2026-12-16T15:45:00+00:00",
+   "id": "M15-short-202612161545",
+   "ko": [
+    "liquidity",
+    "order_block",
+    "fibonacci",
+    "rsi_div",
+    "support_resistance"
+   ],
+   "ok": [
+    "structure",
+    "session",
+    "news",
+    "fvg",
+    "elliott",
+    "multi_tf",
+    "break_retest",
+    "risk_reward"
+   ],
+   "r": null,
+   "risk": 11.105777985122131,
+   "rr1": 1.0,
+   "rr2": 2.0,
+   "rr3": 3.0,
+   "setup": "M15",
+   "sl": 3639.604177985122,
+   "sl_now": 3639.604177985122,
+   "status": "open",
+   "t_open": "2026-12-16T15:45:00+00:00",
+   "tp1": 3617.392622014878,
+   "tp2": 3606.2868440297557,
+   "tp3": 3595.1810660446336
+  }
+ ],
  "health": {},
  "history": [
   {
@@ -32,6 +70,7 @@
   }
  ],
  "last_signal": {
-  "M15:long": "2026-12-09T11:30:00+00:00"
+  "M15:long": "2026-12-09T11:30:00+00:00",
+  "M15:short": "2026-12-16T15:45:00+00:00"
  }
 }
